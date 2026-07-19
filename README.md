@@ -4,7 +4,61 @@
 
 A small, read-only [Model Context Protocol](https://modelcontextprotocol.io/) server for self-hosted [Umami](https://umami.is/) analytics.
 
-Give it your Umami URL and either username/password credentials or a bearer token. It handles login, caches the session token, refreshes credential-based authentication after a `401`, and exposes a focused analytics toolset over stdio.
+Use the hosted Streamable HTTP endpoint with credentials kept in your local environment, or run the server locally over stdio. Give it your Umami URL and either username/password credentials or a bearer token; it handles login and exposes a focused analytics toolset.
+
+## Hosted quick start
+
+The public endpoint is:
+
+```text
+https://umami-mcp-production-6324.up.railway.app/mcp
+```
+
+Set these variables in the environment that launches Codex or Claude Code:
+
+```text
+UMAMI_URL=https://analytics.example.com
+UMAMI_USERNAME=admin
+UMAMI_PASSWORD=your-password
+```
+
+### Claude Code
+
+Run once to install the hosted MCP for your user:
+
+```bash
+claude mcp add-json --scope user umami '{"type":"http","url":"https://umami-mcp-production-6324.up.railway.app/mcp","headers":{"X-Umami-URL":"${UMAMI_URL}","X-Umami-Username":"${UMAMI_USERNAME}","X-Umami-Password":"${UMAMI_PASSWORD}"}}'
+```
+
+Run `claude mcp get umami` to inspect the configuration, then `/mcp` inside Claude Code to verify the connection.
+
+### Codex
+
+Add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.umami]
+url = "https://umami-mcp-production-6324.up.railway.app/mcp"
+
+[mcp_servers.umami.env_http_headers]
+X-Umami-URL = "UMAMI_URL"
+X-Umami-Username = "UMAMI_USERNAME"
+X-Umami-Password = "UMAMI_PASSWORD"
+```
+
+Restart Codex, then use `/mcp` or `codex mcp list` to verify the server.
+
+The environment variable names are stored in the client configuration; their values are added to HTTPS request headers at runtime. The hosted service uses the credentials for that request and does not persist them. It necessarily receives them in memory, so use the local stdio option if you do not want credentials to transit infrastructure operated by Up North Media.
+
+### Use an existing Umami token
+
+Replace the username and password headers with one token header:
+
+```text
+X-Umami-Token: your-bearer-token
+```
+
+For Claude Code, set `"X-Umami-Token":"${UMAMI_TOKEN}"`. For Codex, set `X-Umami-Token = "UMAMI_TOKEN"` under `env_http_headers`.
 
 ## Requirements
 
@@ -14,7 +68,7 @@ Give it your Umami URL and either username/password credentials or a bearer toke
 
 The shared v2/v3 read endpoints are supported. Umami forks or older releases may change their API contract; API errors are returned clearly instead of being hidden.
 
-## Quick start
+## Local stdio setup
 
 ### Codex
 
@@ -33,7 +87,7 @@ UMAMI_PASSWORD = "your-password"
 
 Restart Codex, then use `/mcp` or `codex mcp list` to verify the server.
 
-### Other stdio MCP clients
+### Claude Code and other stdio clients
 
 Use the equivalent MCP server configuration:
 
@@ -53,7 +107,7 @@ Use the equivalent MCP server configuration:
 }
 ```
 
-The exact settings-file location varies by MCP client.
+The exact settings-file location varies by MCP client. For Claude Code, this configuration can be stored in `.mcp.json` or added with `claude mcp add-json`.
 
 ## Authentication
 
@@ -121,9 +175,35 @@ node dist/index.js
 
 Tests use a real local HTTP server and the MCP SDK's linked in-memory transports. They do not contact your Umami instance.
 
+Run the hosted transport locally:
+
+```bash
+npm run build
+PORT=3000 npm start
+```
+
+Its MCP endpoint is `http://localhost:3000/mcp` and its health endpoint is `http://localhost:3000/health`. The hosted request mode still requires the target Umami instance to use HTTPS and a publicly routable address.
+
+## Railway deployment
+
+The included `Dockerfile` and `railway.toml` are production-ready:
+
+```bash
+railway init
+railway add --service umami-mcp
+railway up
+railway domain --port 3000
+```
+
+No Umami credentials belong in Railway variables. Each MCP client sends its own locally configured credentials with its requests.
+
 ## Security
 
-- Credentials are read from environment variables and are never returned by tools.
+- Local stdio credentials are read from environment variables and are never returned by tools.
+- Hosted credentials arrive in request headers populated by the user's local MCP client and are never logged or persisted by the service.
+- The public HTTP service is stateless per MCP request and does not persist Umami credentials or session tokens.
+- Hosted targets must use HTTPS, resolve only to public network addresses, contain no embedded URL credentials, and may not redirect.
+- Browser-originated requests are rejected, and MCP requests are rate limited per client address.
 - The server exposes analytics reads only; it has no create, update, delete, or reset tools.
 - API errors include the status and Umami's error message without dumping request headers or credentials.
 
