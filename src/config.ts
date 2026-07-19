@@ -1,5 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { BlockList, isIP } from 'node:net';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
+
+import { Agent, fetch as undiciFetch } from 'undici';
 
 export type UmamiConfig = {
   apiUrl: string;
@@ -133,6 +135,69 @@ function isBlockedAddress(address: string, family: number): boolean {
 
 async function lookupAll(hostname: string) {
   return dnsLookup(hostname, { all: true, verbatim: true });
+}
+
+function createSafeLookup(lookup: HostedLookup): LookupFunction {
+  return (hostname, options, callback) => {
+    void lookup(hostname).then(
+      (addresses) => {
+        if (
+          addresses.length === 0 ||
+          addresses.some(({ address, family }) =>
+            isBlockedAddress(address, family),
+          )
+        ) {
+          const error = Object.assign(
+            new Error('Hosted Umami URLs must use a publicly routable host'),
+            { code: 'ENOTFOUND' },
+          );
+          callback(error, '', 4);
+          return;
+        }
+
+        if (options.all) {
+          callback(null, addresses);
+          return;
+        }
+
+        const selected = addresses[0]!;
+        callback(null, selected.address, selected.family);
+      },
+      (error: NodeJS.ErrnoException) => callback(error, '', 4),
+    );
+  };
+}
+
+export function createHostedFetch(
+  lookup: HostedLookup = lookupAll,
+): typeof globalThis.fetch {
+  const dispatcher = new Agent({
+    connect: { lookup: createSafeLookup(lookup) },
+  });
+
+  return (async (
+    input: Parameters<typeof globalThis.fetch>[0],
+    init?: RequestInit,
+  ) => {
+    try {
+      const requestInit = {
+        ...init,
+        redirect: 'error',
+        dispatcher,
+      } as unknown as Parameters<typeof undiciFetch>[1];
+      return (await undiciFetch(
+        input as Parameters<typeof undiciFetch>[0],
+        requestInit,
+      )) as unknown as Response;
+    } catch (error) {
+      const cause =
+        error instanceof Error ? (error.cause as Error | undefined) : undefined;
+      if (cause?.message.includes('publicly routable host')) {
+        throw cause;
+      }
+      throw error;
+    }
+  }) as typeof globalThis.fetch;
 }
 
 export async function assertHostedUrlIsSafe(

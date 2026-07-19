@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "undici": "^6.27.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

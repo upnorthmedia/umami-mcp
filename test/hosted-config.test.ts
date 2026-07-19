@@ -113,3 +113,21 @@ test('rejects Umami URLs containing embedded credentials in hosted mode', async 
     /must not contain embedded credentials/,
   );
 });
+
+test('rejects a private DNS result at the outbound connection boundary', async () => {
+  const createHostedFetch = (
+    configModule as typeof configModule & {
+      createHostedFetch?: (lookup: configModule.HostedLookup) => typeof fetch;
+    }
+  ).createHostedFetch;
+
+  assert.ok(createHostedFetch, 'createHostedFetch must be exported');
+  const hostedFetch = createHostedFetch(async () => [
+    { address: '127.0.0.1', family: 4 },
+  ]);
+
+  await assert.rejects(
+    () => hostedFetch('https://analytics.example.test/api'),
+    /publicly routable host/,
+  );
+});

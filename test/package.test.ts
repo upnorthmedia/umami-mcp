@@ -30,3 +30,12 @@ test('configures the container command and Railway health check', async () => {
   assert.match(dockerfile, /CMD \["node", "dist\/http\.js"\]/);
   assert.match(railwayConfig, /healthcheckPath = "\/health"/);
 });
+
+test('builds the Railway container in CI', async () => {
+  const workflow = await readFile(
+    new URL('../.github/workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(workflow, /docker build/);
+});

@@ -5,11 +5,14 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 
 import {
   assertHostedUrlIsSafe,
+  createHostedFetch,
   loadConfig,
   loadHostedConfig,
 } from './config.js';
 import { createUmamiMcpServer } from './server.js';
 import { UmamiClient } from './umami-client.js';
+
+const hostedFetch = createHostedFetch();
 
 export function createServerFromEnv(env: NodeJS.ProcessEnv): McpServer {
   const config = loadConfig(env);
@@ -39,7 +42,7 @@ async function handleHostedMcpRequest(
   await assertHostedUrlIsSafe(config.apiUrl);
 
   const server = createUmamiMcpServer(
-    new UmamiClient(config, { redirect: 'error' }),
+    new UmamiClient(config, { fetch: hostedFetch, redirect: 'error' }),
   );
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
