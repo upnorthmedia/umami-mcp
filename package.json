@@ -2,7 +2,22 @@
   "name": "@upnorthmedia/umami-mcp",
   "version": "0.1.0",
   "description": "A clean MCP server for self-hosted Umami analytics.",
+  "keywords": [
+    "analytics",
+    "mcp",
+    "model-context-protocol",
+    "umami"
+  ],
+  "author": "Up North Media",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/upnorthmedia/umami-mcp.git"
+  },
+  "homepage": "https://github.com/upnorthmedia/umami-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/upnorthmedia/umami-mcp/issues"
+  },
   "type": "module",
   "bin": {
     "umami-mcp": "dist/index.js"
@@ -14,6 +29,9 @@
   ],
   "engines": {
     "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
