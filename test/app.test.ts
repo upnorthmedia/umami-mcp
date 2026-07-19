@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { createServerFromEnv } from '../src/app.js';
+import * as appModule from '../src/app.js';
+
+const { createServerFromEnv } = appModule;
 
 test('creates a usable MCP server from environment configuration', async () => {
   const server = createServerFromEnv({
@@ -24,4 +26,27 @@ test('creates a usable MCP server from environment configuration', async () => {
     await client.close();
     await server.close();
   }
+});
+
+test('loads Railway HTTP listener options from the environment', () => {
+  const loadHostedServerOptions = (
+    appModule as typeof appModule & {
+      loadHostedServerOptions?: (
+        env: NodeJS.ProcessEnv,
+      ) => { host: string; port: number };
+    }
+  ).loadHostedServerOptions;
+
+  assert.ok(loadHostedServerOptions, 'loadHostedServerOptions must be exported');
+  assert.deepEqual(loadHostedServerOptions({ PORT: '8080' }), {
+    host: '0.0.0.0',
+    port: 8080,
+  });
+});
+
+test('rejects an invalid hosted HTTP port', () => {
+  assert.throws(
+    () => appModule.loadHostedServerOptions({ PORT: 'not-a-port' }),
+    /PORT must be an integer between 1 and 65535/,
+  );
 });

@@ -16,6 +16,21 @@ export function createServerFromEnv(env: NodeJS.ProcessEnv): McpServer {
   return createUmamiMcpServer(new UmamiClient(config));
 }
 
+export function loadHostedServerOptions(env: NodeJS.ProcessEnv): {
+  host: string;
+  port: number;
+} {
+  const port = Number(env.PORT ?? '3000');
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error('PORT must be an integer between 1 and 65535');
+  }
+
+  return {
+    host: '0.0.0.0',
+    port,
+  };
+}
+
 async function handleHostedMcpRequest(
   request: Parameters<StreamableHTTPServerTransport['handleRequest']>[0],
   response: Parameters<StreamableHTTPServerTransport['handleRequest']>[1],
