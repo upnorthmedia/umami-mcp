@@ -157,6 +157,40 @@ describe('UmamiClient authentication', () => {
   });
 });
 
+test('can reject Umami API redirects for hosted requests', async () => {
+  let followedRedirect = false;
+  const server = await startTestServer((request, response) => {
+    if (request.url === '/api/websites') {
+      response.statusCode = 302;
+      response.setHeader('location', '/api/redirect-target');
+      response.end();
+      return;
+    }
+
+    followedRedirect = true;
+    sendJson(response, { data: [] });
+  });
+  const ConfigurableUmamiClient = UmamiClient as unknown as new (
+    config: ConstructorParameters<typeof UmamiClient>[0],
+    options: { redirect: RequestRedirect },
+  ) => UmamiClient;
+
+  try {
+    const client = new ConfigurableUmamiClient(
+      {
+        apiUrl: server.apiUrl,
+        auth: { type: 'token', token: 'token' },
+      },
+      { redirect: 'error' },
+    );
+
+    await assert.rejects(() => client.listWebsites());
+    assert.equal(followedRedirect, false);
+  } finally {
+    await server.close();
+  }
+});
+
 describe('UmamiClient read methods', () => {
   async function captureRequest(
     action: (client: UmamiClient) => Promise<unknown>,

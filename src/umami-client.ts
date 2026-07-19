@@ -56,6 +56,11 @@ export type SessionsParams = DateRangeParams & {
   orderBy?: string;
 };
 
+export type UmamiClientOptions = {
+  fetch?: typeof globalThis.fetch;
+  redirect?: RequestRedirect;
+};
+
 type QueryParams = Record<
   string,
   QueryValue | UmamiFilters | undefined
@@ -149,11 +154,15 @@ function websitePath(websiteId: string, suffix = ''): string {
 export class UmamiClient {
   private readonly apiUrl: string;
   private readonly auth: UmamiConfig['auth'];
+  private readonly fetch: typeof globalThis.fetch;
+  private readonly redirect: RequestRedirect | undefined;
   private token: string | undefined;
 
-  constructor(config: UmamiConfig) {
+  constructor(config: UmamiConfig, options: UmamiClientOptions = {}) {
     this.apiUrl = config.apiUrl;
     this.auth = config.auth;
+    this.fetch = options.fetch ?? globalThis.fetch;
+    this.redirect = options.redirect;
     this.token = config.auth.type === 'token' ? config.auth.token : undefined;
   }
 
@@ -162,8 +171,9 @@ export class UmamiClient {
       return this.auth.token;
     }
 
-    const response = await fetch(`${this.apiUrl}/auth/login`, {
+    const response = await this.fetch(`${this.apiUrl}/auth/login`, {
       method: 'POST',
+      ...(this.redirect ? { redirect: this.redirect } : {}),
       headers: {
         accept: 'application/json',
         'content-type': 'application/json',
@@ -201,7 +211,8 @@ export class UmamiClient {
     allowCredentialRefresh = true,
   ): Promise<unknown> {
     const token = await this.getToken();
-    const response = await fetch(createRequestUrl(this.apiUrl, path, query), {
+    const response = await this.fetch(createRequestUrl(this.apiUrl, path, query), {
+      ...(this.redirect ? { redirect: this.redirect } : {}),
       headers: {
         accept: 'application/json',
         authorization: `Bearer ${token}`,

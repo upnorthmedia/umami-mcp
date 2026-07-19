@@ -1,9 +1,55 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
+
 export type UmamiConfig = {
   apiUrl: string;
   auth:
     | { type: 'token'; token: string }
     | { type: 'credentials'; username: string; password: string };
 };
+
+const blockedAddresses = new BlockList();
+
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const) {
+  blockedAddresses.addSubnet(network, prefix, 'ipv4');
+}
+
+for (const [network, prefix] of [
+  ['::', 128],
+  ['::1', 128],
+  ['64:ff9b::', 96],
+  ['100::', 64],
+  ['2001:db8::', 32],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const) {
+  blockedAddresses.addSubnet(network, prefix, 'ipv6');
+}
+
+export type HostedHeaders = Record<
+  string,
+  string | readonly string[] | undefined
+>;
+export type HostedLookup = (
+  hostname: string,
+) => Promise<Array<{ address: string; family: number }>>;
 
 function requireApiUrl(value: string | undefined): string {
   if (!value?.trim()) {
@@ -62,4 +108,55 @@ export function loadConfig(env: NodeJS.ProcessEnv): UmamiConfig {
   }
 
   throw new Error('Umami authentication is required');
+}
+
+function getHeader(headers: HostedHeaders, name: string): string | undefined {
+  const value = headers[name];
+  return typeof value === 'string' ? value : value?.[0];
+}
+
+export function loadHostedConfig(headers: HostedHeaders): UmamiConfig {
+  return loadConfig({
+    UMAMI_URL: getHeader(headers, 'x-umami-url'),
+    UMAMI_TOKEN: getHeader(headers, 'x-umami-token'),
+    UMAMI_USERNAME: getHeader(headers, 'x-umami-username'),
+    UMAMI_PASSWORD: getHeader(headers, 'x-umami-password'),
+  });
+}
+
+function isBlockedAddress(address: string, family: number): boolean {
+  return (
+    (family === 4 && blockedAddresses.check(address, 'ipv4')) ||
+    (family === 6 && blockedAddresses.check(address, 'ipv6'))
+  );
+}
+
+async function lookupAll(hostname: string) {
+  return dnsLookup(hostname, { all: true, verbatim: true });
+}
+
+export async function assertHostedUrlIsSafe(
+  apiUrl: string,
+  lookup: HostedLookup = lookupAll,
+): Promise<void> {
+  const url = new URL(apiUrl);
+  if (url.protocol !== 'https:') {
+    throw new Error('Hosted Umami URLs must use HTTPS');
+  }
+  if (url.username || url.password) {
+    throw new Error('Hosted Umami URLs must not contain embedded credentials');
+  }
+
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const family = isIP(hostname);
+  if (family && isBlockedAddress(hostname, family)) {
+    throw new Error('Hosted Umami URLs must use a publicly routable host');
+  }
+
+  if (!family) {
+    const addresses = await lookup(hostname);
+    if (addresses.some(({ address, family }) => isBlockedAddress(address, family))) {
+      throw new Error('Hosted Umami URLs must use a publicly routable host');
+    }
+  }
 }
