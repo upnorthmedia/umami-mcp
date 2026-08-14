@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import type { UmamiClient, UmamiFilters } from './umami-client.js';
+import { UmamiApiError, type UmamiClient, type UmamiFilters } from './umami-client.js';
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
@@ -22,8 +22,58 @@ const filtersSchema = z
   .record(z.string(), z.union([z.string(), z.array(z.string())]))
   .optional()
   .describe(
-    'Umami API filters. Common keys include path/url, referrer, title, browser, os, device, country, hostname/host, event, and UTM fields. Use keys supported by your Umami version.',
+    'Umami API filters. Keys match the metric names: path, referrer, title, query, browser, os, device, country, region, city, language, hostname, tag, event, distinctId, and the camelCase UTM fields (utmSource, utmMedium, utmCampaign, utmContent, utmTerm). Use keys supported by your Umami version.',
   );
+
+/**
+ * Values Umami accepts for a metric breakdown: its SESSION_COLUMNS,
+ * EVENT_COLUMNS, and the special 'channel' (see Umami's src/lib/constants.ts
+ * and its metrics route, which returns 400 for anything else).
+ *
+ * Enumerated rather than left as a free string because that rejection is an
+ * opaque `{"message":"Bad request"}` carrying no hint, so a caller guessing a
+ * plausible-but-wrong name gets nothing to correct against.
+ *
+ * This is the union across the v2 and v3 lines this server supports, because
+ * the two renamed columns rather than adding them: a page is 'url' on v2 and
+ * 'path' on v3, a host is 'host' on v2 and 'hostname' on v3. Sending a name
+ * the connected version does not know still yields Umami's 400 -- the union
+ * only guarantees that no supported version loses a column it accepts.
+ */
+const METRIC_TYPES = [
+  // Pages and content. v3: path/fullPath/domain. v2: url/host.
+  'path',
+  'fullPath',
+  'url',
+  'entry',
+  'exit',
+  'referrer',
+  'domain',
+  'title',
+  'query',
+  'event',
+  'tag',
+  'hostname',
+  'host',
+  // UTM breakdowns (v3).
+  'utmSource',
+  'utmMedium',
+  'utmCampaign',
+  'utmContent',
+  'utmTerm',
+  // Session attributes.
+  'browser',
+  'os',
+  'device',
+  'screen',
+  'language',
+  'country',
+  'city',
+  'region',
+  'distinctId',
+  // Acquisition channel (v3).
+  'channel',
+] as const;
 const dateRangeShape = {
   websiteId: websiteIdSchema,
   start: timestampSchema,
@@ -85,6 +135,43 @@ async function runTool(operation: () => Promise<unknown>): Promise<CallToolResul
   try {
     return toolSuccess(await operation());
   } catch (error) {
+    return toolFailure(error);
+  }
+}
+
+/**
+ * The v2 and v3 spelling of each column the two lines renamed. The enum spans
+ * both, so a name valid on the other line reaches Umami and comes back as a
+ * bare 400 -- indistinguishable, to the caller, from a bad date range.
+ */
+const METRIC_TYPE_OTHER_LINE: Partial<Record<(typeof METRIC_TYPES)[number], string>> = {
+  url: 'path',
+  path: 'url',
+  host: 'hostname',
+  hostname: 'host',
+};
+
+/**
+ * Runs a metric breakdown, turning Umami's contentless 400 into something the
+ * caller can act on. Version is not discoverable up front -- the API exposes
+ * no version endpoint -- so the correction has to come from the failure.
+ */
+async function runMetricsTool(
+  type: (typeof METRIC_TYPES)[number],
+  operation: () => Promise<unknown>,
+): Promise<CallToolResult> {
+  try {
+    return toolSuccess(await operation());
+  } catch (error) {
+    const otherLine = METRIC_TYPE_OTHER_LINE[type];
+    if (error instanceof UmamiApiError && error.status === 400 && otherLine) {
+      return toolFailure(
+        new UmamiApiError(
+          `${error.message}. This Umami instance does not accept type '${type}'; it is the other release line's name for this breakdown, so retry with '${otherLine}'.`,
+          error.status,
+        ),
+      );
+    }
     return toolFailure(error);
   }
 }
@@ -167,17 +254,21 @@ export function createUmamiMcpServer(client: UmamiClient): McpServer {
     {
       title: 'Get an Umami metric breakdown',
       description:
-        'Break down analytics by a metric such as path/url, referrer, browser, OS, device, country, or event.',
+        'Break down analytics by a metric such as the page, referrer, channel, browser, OS, device, country, event, or a UTM field.',
       inputSchema: z.object({
         ...dateRangeShape,
-        type: z.string().min(1),
+        type: z
+          .enum(METRIC_TYPES)
+          .describe(
+            "Metric to break down by. Umami renamed two of these between releases: for pages use 'path' on v3 and 'url' on v2, and for hosts use 'hostname' on v3 and 'host' on v2. The UTM breakdowns, 'domain', 'fullPath', 'distinctId', and 'channel' are v3 only.",
+          ),
         limit: z.number().int().positive().max(500).optional(),
         offset: z.number().int().nonnegative().optional(),
       }),
       annotations: readOnlyAnnotations,
     },
     (input) =>
-      runTool(() =>
+      runMetricsTool(input.type, () =>
         client.getMetrics(input.websiteId, {
           ...toDateRange(input),
           type: input.type,

@@ -154,6 +154,8 @@ Every tool is marked read-only and non-destructive in its MCP annotations.
 
 Date inputs accept either Unix timestamps in milliseconds or ISO 8601 date-times. Filters are passed through to Umami so the server can support version-specific fields. For example, Umami v3 calls its page filter `path`, while older v2 installations may use `url`.
 
+`get_metrics` takes a `type` drawn from the columns both release lines accept. Two of those were renamed between the lines: a page is `path` on v3 and `url` on v2, and a host is `hostname` on v3 and `host` on v2. `domain`, `fullPath`, `distinctId`, `channel`, and the UTM breakdowns are v3 only. Umami rejects a column its version does not know with a bare `400` carrying no field information, so sending the other line's name comes back as an error naming the one to retry with.
+
 ## Local development
 
 ```bash
