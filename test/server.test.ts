@@ -121,3 +121,122 @@ test('returns safe tool errors for Umami API failures', async () => {
     await httpServer.close();
   }
 });
+
+test('turns Umami\'s bare 400 on a renamed metric type into a usable correction', async () => {
+  const httpServer = await startTestServer((_request, response) => {
+    sendJson(response, { error: { message: 'Bad request' } }, 400);
+  });
+  const umami = new UmamiClient({
+    apiUrl: httpServer.apiUrl,
+    auth: { type: 'token', token: 'token' },
+  });
+  const server = createUmamiMcpServer(umami);
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    // 'url' is the v2 name for the page breakdown, so it is a legal argument
+    // that a v3 instance rejects with no field information at all.
+    const result = await client.callTool({
+      name: 'get_metrics',
+      arguments: {
+        websiteId: 'website-id',
+        start: '2026-07-01T00:00:00.000Z',
+        end: '2026-07-02T00:00:00.000Z',
+        type: 'url',
+      },
+    });
+    const content = result.content as Array<{ type: string; text?: string }>;
+
+    assert.equal(result.isError, true);
+    assert.match(content[0]?.text ?? '', /retry with 'path'/);
+  } finally {
+    await client.close();
+    await server.close();
+    await httpServer.close();
+  }
+});
+
+test('rejects a metric type no Umami release accepts', async () => {
+  let requested = false;
+  const httpServer = await startTestServer((_request, response) => {
+    requested = true;
+    sendJson(response, { error: 'Bad request' }, 400);
+  });
+  const umami = new UmamiClient({
+    apiUrl: httpServer.apiUrl,
+    auth: { type: 'token', token: 'token' },
+  });
+  const server = createUmamiMcpServer(umami);
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    // Umami spells this 'utmSource'; the snake_case guess is not a column on
+    // any supported line, so the schema should stop it before the round trip.
+    const result = await client.callTool({
+      name: 'get_metrics',
+      arguments: {
+        websiteId: 'website-id',
+        start: '2026-07-01T00:00:00.000Z',
+        end: '2026-07-02T00:00:00.000Z',
+        type: 'utm_source',
+      },
+    });
+
+    assert.equal(result.isError, true);
+    assert.equal(requested, false, 'an unknown type must not reach the Umami API');
+  } finally {
+    await client.close();
+    await server.close();
+    await httpServer.close();
+  }
+});
+
+test('passes an accepted metric type through to Umami', async () => {
+  let requestUrl = '';
+  const httpServer = await startTestServer((request, response) => {
+    requestUrl = request.url ?? '';
+    sendJson(response, [{ x: '/pricing', y: 12 }]);
+  });
+  const umami = new UmamiClient({
+    apiUrl: httpServer.apiUrl,
+    auth: { type: 'token', token: 'token' },
+  });
+  const server = createUmamiMcpServer(umami);
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    const result = await client.callTool({
+      name: 'get_metrics',
+      arguments: {
+        websiteId: 'website-id',
+        start: '2026-07-01T00:00:00.000Z',
+        end: '2026-07-02T00:00:00.000Z',
+        type: 'path',
+        limit: 30,
+      },
+    });
+
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(result.structuredContent, { data: [{ x: '/pricing', y: 12 }] });
+    assert.equal(
+      requestUrl,
+      '/api/websites/website-id/metrics?startAt=1782864000000&endAt=1782950400000&type=path&limit=30',
+    );
+  } finally {
+    await client.close();
+    await server.close();
+    await httpServer.close();
+  }
+});
